@@ -1,7 +1,7 @@
 # TASK-006 — Identity và Patient P0
 
 Ngày: 2026-10-13  
-Trạng thái: `Approved for planning`  
+Trạng thái: `Implemented — runtime evidence recorded; client smoke pending`
 Phạm vi: `spring-revita-be`  
 Nguồn tương thích: `revita-be`, route contract matrix, authz matrix và P0 contract pack
 
@@ -28,10 +28,8 @@ Không thay đổi schema hiện hữu bằng Hibernate auto-DDL. Không làm m�
 - Redis dùng cho registration session và OTP, với TTL tương thích legacy.
 - JWT dùng cùng secret/issuer/algorithm đã cấu hình cho Spring resource server.
 - Response giữ tên field legacy, đặc biệt `accessToken`, `refreshToken` và `user`.
-- Mọi endpoint P0 có hai route tương đương:
-  - Canonical: `/api/v1/...`
-  - Legacy alias: `/api/...`
-- Alias không được bỏ qua authentication, role hoặc ownership.
+- Mọi endpoint P0 chỉ được expose dưới canonical route `/api/v1/...`.
+- Prefix `/api/v1` là feature route duy nhất; `/api` không có feature alias.
 - Lombok được dùng cho entity, DTO và constructor injection ở mức phù hợp.
 - Các lỗi nghiệp vụ đi qua `BusinessException`, `ErrorCode` và `GlobalExceptionHandler` hiện có.
 
@@ -51,12 +49,12 @@ Các endpoint sau vẫn để phase tiếp theo hoặc cần contract/provider r
 
 ### 3.1. Authentication
 
-| Method | Canonical route | Legacy alias | Auth | Request | Success |
+| Method | Route `/api/v1` | Auth | Request | Success |
 |---|---|---|---|---|---|
-| POST | `/api/v1/auth/login` | `/api/auth/login` | Public | `{ identifier, password }` | `{ accessToken, refreshToken, user }` |
-| POST | `/api/v1/auth/refresh` | `/api/auth/refresh` | Public | `{ refreshToken }` | `{ accessToken, refreshToken }` |
-| GET | `/api/v1/auth/me` | `/api/auth/me` | JWT | Bearer token | User profile hiện tại |
-| POST | `/api/v1/auth/logout` | `/api/auth/logout` | JWT | Bearer token | `{ success, message }` |
+| POST | `/api/v1/auth/login` | Public | `{ identifier, password }` | `ApiResponse<AuthResponse>` |
+| POST | `/api/v1/auth/refresh` | Public | `{ refreshToken }` | `ApiResponse<TokenResponse>` |
+| GET | `/api/v1/auth/me` | JWT | Bearer token | `ApiResponse<UserResponse>` |
+| POST | `/api/v1/auth/logout` | JWT | Bearer token | `ApiResponse<LogoutResponse>` |
 
 Quy tắc:
 
@@ -70,12 +68,12 @@ Quy tắc:
 
 ### 3.2. Registration và OTP
 
-| Method | Canonical route | Legacy alias | Auth | Request | Success |
+| Method | Route `/api/v1` | Auth | Request | Success |
 |---|---|---|---|---|---|
-| POST | `/api/v1/register/step1` | `/api/register/step1` | Public | `{ phone? , email? }` | `{ sessionId, message }` |
-| POST | `/api/v1/register/verify-otp` | `/api/register/verify-otp` | Public | `{ sessionId, otp }` | `{ sessionId, message }` |
-| POST | `/api/v1/register/resend-otp` | `/api/register/resend-otp` | Public | `{ sessionId }` | `{ message }` |
-| POST | `/api/v1/register/complete` | `/api/register/complete` | Public | registration completion DTO | HTTP 201, `{ message, userId }` |
+| POST | `/api/v1/register/step1` | Public | `{ phone? , email? }` | `ApiResponse<RegistrationSessionResponse>` |
+| POST | `/api/v1/register/verify-otp` | Public | `{ sessionId, otp }` | `ApiResponse<RegistrationSessionResponse>` |
+| POST | `/api/v1/register/resend-otp` | Public | `{ sessionId }` | `ApiResponse<MessageResponse>` |
+| POST | `/api/v1/register/complete` | Public | registration completion DTO | HTTP 201, `ApiResponse<RegistrationCompleteResponse>` |
 
 Validation và state machine:
 
@@ -94,11 +92,11 @@ Validation và state machine:
 
 ### 3.3. User và patient
 
-| Method | Canonical route | Legacy alias | Auth | Success |
+| Method | Route `/api/v1` | Auth | Success |
 |---|---|---|---|---|
-| GET | `/api/v1/users/doctors` | `/api/users/doctors` | Public | Danh sách doctor public projection |
-| PUT | `/api/v1/users/me` | `/api/users/me` | JWT | User hiện tại sau cập nhật |
-| PUT | `/api/v1/patients/me` | `/api/patients/me` | PATIENT | Patient hiện tại sau cập nhật |
+| GET | `/api/v1/users/doctors` | Public | `ApiResponse<List<DoctorSummaryResponse>>` |
+| PUT | `/api/v1/users/me` | JWT | `ApiResponse<UserResponse>` |
+| PUT | `/api/v1/patients/me` | PATIENT | `ApiResponse<PatientResponse>` |
 
 Quy tắc:
 
@@ -109,13 +107,13 @@ Quy tắc:
 
 ### 3.4. Patient profile
 
-| Method | Canonical route | Legacy alias | Auth |
+| Method | Route `/api/v1` | Auth |
 |---|---|---|---|
-| GET | `/api/v1/patient-profiles` | `/api/patient-profiles` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
-| GET | `/api/v1/patient-profiles/patient/{patientId}` | `/api/patient-profiles/patient/{patientId}` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
-| GET | `/api/v1/patient-profiles/{id}` | `/api/patient-profiles/{id}` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
-| POST | `/api/v1/patient-profiles` | `/api/patient-profiles` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
-| PATCH | `/api/v1/patient-profiles/{id}` | `/api/patient-profiles/{id}` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
+| GET | `/api/v1/patient-profiles` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
+| GET | `/api/v1/patient-profiles/patient/{patientId}` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
+| GET | `/api/v1/patient-profiles/{id}` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
+| POST | `/api/v1/patient-profiles` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
+| PATCH | `/api/v1/patient-profiles/{id}` | PATIENT, DOCTOR, ADMIN, RECEPTIONIST |
 
 DTO create/update phải giữ các field legacy cần thiết:
 
@@ -160,7 +158,8 @@ Tạo mapping tối thiểu:
 - 403 dùng khi đã authenticated nhưng sai role hoặc không sở hữu resource.
 - 404 dùng khi resource không tồn tại.
 - 409 dùng cho duplicate phone/email/citizen ID hoặc conflict nghiệp vụ.
-- Mọi lỗi trả `ApiErrorResponse` hiện có, có `code`, `message`, `status`, `path`, `timestamp`, `requestId` theo contract foundation.
+- Mọi lỗi của `/api/v1` trả `ApiResponse<Void>` với `success=false`, `error.code`, `error.message`, `error.details` và `meta.requestId`.
+- HTTP status vẫn là nguồn sự thật cho 401/403/404/409; response body không điều khiển HTTP status.
 
 ## 6. Testing contract
 
@@ -171,9 +170,9 @@ Tạo mapping tối thiểu:
 - Credential sai trả 401 và không rò rỉ lý do chi tiết.
 - Refresh token đúng tạo token mới.
 - Refresh token sai/hết hạn trả 401.
-- `/api/...` và `/api/v1/...` cho cùng response semantics.
+- `/api/v1/...` là prefix duy nhất của feature API Spring.
 - `/auth/me` trả đúng user và role-specific patient data.
-- Logout yêu cầu JWT và trả response legacy.
+- Logout yêu cầu JWT và trả response trong `data`, giữ các field legacy cần thiết.
 
 ### Registration
 
@@ -206,16 +205,17 @@ Tạo mapping tối thiểu:
 
 ## 7. Acceptance criteria
 
-- [ ] Tất cả endpoint P0 trong mục 3 có canonical và legacy alias.
-- [ ] Không có endpoint P0 dùng response khác nhau chỉ vì alias.
-- [ ] Login/refresh/me/logout tương thích field legacy.
-- [ ] Registration OTP có state/TTL đúng contract.
-- [ ] Auth + Patient creation dùng transaction.
-- [ ] 401/403/404/409 đi qua exception contract chuẩn.
-- [ ] Ownership test chứng minh Patient A không đọc/cập nhật Patient B.
-- [ ] Test suite Spring pass.
-- [ ] Web/desktop auth smoke tests pass hoặc có test evidence tương đương.
-- [ ] Không dùng Hibernate auto-create/update để phá schema hiện tại.
+- [x] Tất cả endpoint P0 trong mục 3 có route `/api/v1` canonical.
+- [x] Không đăng ký feature route `/api` ngoài `/api/v1` trong Spring backend.
+- [x] Mọi success/error response P0 dùng `ApiResponse<T>`/`ApiResponse<Void>`.
+- [x] Login/refresh/me/logout giữ field legacy bên trong `data`.
+- [x] Registration OTP có state/TTL đúng contract trong test adapter và Redis runtime probe.
+- [x] Auth + Patient creation dùng transaction.
+- [x] 401/403/404/409 đi qua exception contract chuẩn.
+- [x] Ownership test chứng minh Patient A không đọc/cập nhật Patient B.
+- [x] Test suite Spring pass.
+- [ ] Web/desktop auth smoke test end-to-end: blocked vì web hiện vẫn dùng `/api`/raw payload và desktop chưa có auth client P0; evidence đã ghi rõ.
+- [x] Không dùng Hibernate auto-create/update để phá schema hiện tại.
 
 ## 8. Risks và quyết định để plan xử lý
 

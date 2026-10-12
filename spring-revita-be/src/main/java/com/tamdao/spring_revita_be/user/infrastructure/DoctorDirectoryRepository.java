@@ -17,7 +17,18 @@ public class DoctorDirectoryRepository {
               left join specialties s on s.id = d.specialty_id
              where a.role = 'DOCTOR'
                and d.is_active = true
-               and (:specialty is null or lower(s.name) like lower(concat('%', :specialty, '%')))
+             order by a.name asc
+            """;
+
+    private static final String FIND_DOCTORS_BY_SPECIALTY = """
+            select a.id, a.name, a.avatar, d.doctor_code, d.years_experience,
+                   d.rating, d.work_history, d.description
+              from auths a
+              join doctors d on d.auth_id = a.id
+              left join specialties s on s.id = d.specialty_id
+             where a.role = 'DOCTOR'
+               and d.is_active = true
+               and lower(s.name) like lower(concat('%', :specialty, '%'))
              order by a.name asc
             """;
 
@@ -25,10 +36,15 @@ public class DoctorDirectoryRepository {
     private EntityManager entityManager;
 
     public List<DoctorSummary> findAll(String specialty) {
+        String normalizedSpecialty = blankToNull(specialty);
+        var query = entityManager.createNativeQuery(
+                normalizedSpecialty == null ? FIND_DOCTORS : FIND_DOCTORS_BY_SPECIALTY);
+        if (normalizedSpecialty != null) {
+            query.setParameter("specialty", normalizedSpecialty);
+        }
+
         @SuppressWarnings("unchecked")
-        List<Object[]> rows = entityManager.createNativeQuery(FIND_DOCTORS)
-                .setParameter("specialty", blankToNull(specialty))
-                .getResultList();
+        List<Object[]> rows = query.getResultList();
 
         return rows.stream()
                 .map(this::toSummary)

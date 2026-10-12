@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-class Task006AliasTests extends Task006IntegrationTestSupport {
+class Task006CanonicalRouteTests extends Task006IntegrationTestSupport {
 
     @Test
     void canonicalApiV1AuthenticationReturnsEnvelope() throws Exception {

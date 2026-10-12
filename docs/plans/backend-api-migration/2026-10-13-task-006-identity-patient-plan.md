@@ -3,7 +3,7 @@
 Spec Source: `docs/plans/backend-api-migration/2026-10-13-task-006-identity-patient-spec.md`  
 Owner: `tamdao / Codex`  
 Last Updated: `2026-10-13`  
-Status: `Draft`
+Status: `Implemented — runtime evidence recorded; client smoke pending`
 
 ---
 
@@ -11,7 +11,7 @@ Status: `Draft`
 
 **Problem:**
 
-`spring-revita-be` đã có security/error foundation nhưng chưa có vertical slice nghiệp vụ. TASK-006 cần đưa các flow identity và patient P0 từ NestJS sang Spring Boot mà không làm vỡ frontend hiện tại, đồng thời chuẩn hóa canonical `/api/v1` và giữ alias `/api`.
+`spring-revita-be` đã có security/error foundation nhưng chưa có vertical slice nghiệp vụ. TASK-006 đưa các flow identity và patient P0 từ NestJS sang Spring Boot, chuẩn hóa một prefix feature duy nhất là `/api/v1` và chuẩn hóa response envelope cho client migration.
 
 **Affected Modules:**
 
@@ -46,7 +46,7 @@ Status: `Draft`
 - Không thêm dependency ngoài các dependency đã có trong `pom.xml` nếu không có quyết định riêng.
 - PostgreSQL schema hiện hữu là source of truth; giữ UUID, tên bảng, tên column và enum values.
 - Production JPA giữ `ddl-auto=validate`; không dùng Hibernate để tạo hoặc sửa schema.
-- Canonical và legacy alias phải gọi cùng application service, cùng authz và cùng response mapping.
+- Mọi route P0 chỉ dùng `/api/v1`; không đăng ký feature alias `/api`.
 - Mọi lỗi nghiệp vụ dùng `BusinessException` + `ErrorCode` + `GlobalExceptionHandler`.
 - Không đưa password hash, provider token, OTP hoặc secret vào response/log production.
 - Controller không tự quyết định ownership; policy phải được enforce ở service/application layer.
@@ -69,7 +69,7 @@ Status: `Draft`
 - Classes: `PascalCase`; methods/variables: `camelCase`; constants: `UPPER_SNAKE_CASE`.
 - Persistence classes dùng hậu tố `Entity`, repository dùng `Repository`, application services dùng `Service`.
 - API DTO không expose JPA entity trực tiếp; response mapping tập trung trong mapper hoặc application service.
-- `ApiPaths.V1` và `ApiPaths.LEGACY` là nguồn duy nhất cho prefix route.
+- `ApiPaths.V1` là nguồn duy nhất cho prefix route.
 
 **Error Handling:**
 
@@ -78,7 +78,7 @@ Status: `Draft`
 - Role/ownership lỗi dùng `ErrorCode.FORBIDDEN`.
 - Không tìm thấy resource dùng `ErrorCode.NOT_FOUND`.
 - Duplicate/conflict dùng `ErrorCode.CONFLICT`.
-- Error response luôn đi qua `ApiErrorResponse` và giữ `requestId`.
+- `/api/v1` error response luôn đi qua `ApiResponse<Void>` và giữ `meta.requestId`.
 - Không để `ResponseStatusException` hoặc generic exception lọt ra từ business service.
 
 **Logging:**
@@ -92,7 +92,7 @@ Status: `Draft`
 
 - Framework: JUnit 5, Spring Boot Test, MockMvc, Spring Security Test.
 - Test method naming: `should_<expected>_when_<condition>`.
-- Controller tests kiểm tra cả `/api/v1` và `/api` alias.
+- Controller tests kiểm tra canonical `/api/v1` và xác nhận `/api` không phải feature route.
 - Service tests kiểm tra business error code, không chỉ HTTP status.
 - Repository/integration tests dùng H2 test schema hoặc test fixture tương thích PostgreSQL; không phụ thuộc database production.
 - Mọi task phải chạy `.mvnw.cmd -q test` trước khi handoff.
@@ -278,7 +278,7 @@ PatientProfileUpdateRequest { all create fields except immutable patientId/profi
 
 **Components:**
 
-- `AuthController` — maps both route prefixes and validates auth DTOs.
+- `AuthController` — maps `/api/v1/auth` and validates auth DTOs.
 - `AuthService` — credential validation, safe user projection and logout.
 - `JwtTokenService` — signs/validates legacy-compatible claims and refresh tokens.
 - `AuthRepository`, `PatientRepository`, `PatientProfileRepository` — JPA data access.
@@ -293,7 +293,7 @@ PatientProfileUpdateRequest { all create fields except immutable patientId/profi
 
 ```
 Client
-  → POST /api/v1/auth/login or /api/auth/login
+  → POST /api/v1/auth/login
     → AuthController.login(LoginRequest)
       → AuthService.login(request)
         → AuthRepository.findByPhoneOrEmail(identifier)
@@ -313,7 +313,7 @@ Client + Bearer JWT
     → PatientProfileService.load(id)
     → PatientProfileAccessPolicy.requireCanRead/Update(user, profile)
     → repository read/update
-  ← DTO or ApiErrorResponse(401/403/404)
+  ← ApiResponse<T> or ApiResponse<Void>(401/403/404)
 ```
 
 **Interaction Flow — registration:**
@@ -330,7 +330,7 @@ Client
 
 **Key Decisions:**
 
-- Controllers expose aliases but never duplicate business logic.
+- Controllers expose only canonical v1 routes and never duplicate business logic.
 - Existing PostgreSQL is mapped read/write; no new identity schema is invented.
 - `CurrentUser` is derived from JWT subject and current database state, not trusted entirely from client-supplied IDs.
 - Patient ownership is enforced after loading the target resource, preventing IDOR through path/body substitution.
@@ -366,7 +366,7 @@ Client
 | `spring-revita-be/src/main/java/com/tamdao/spring_revita_be/patientprofile/api/PatientProfileController.java` | controller | TASK-006.7 | profile routes |
 | `spring-revita-be/src/main/resources/application.yaml` | config | TASK-006.3 | production route/security settings |
 | `spring-revita-be/src/main/resources/application-test.yaml` | config | TASK-006.8 | test route/security settings |
-| `spring-revita-be/src/test/resources/sql/task006-schema.sql` | fixture | TASK-006.2 | H2 identity schema |
+| `spring-revita-be/src/test/resources/schema-test.sql` | fixture | TASK-006.2 | H2/PostgreSQL-compatible identity schema |
 | `spring-revita-be/src/test/java/com/tamdao/spring_revita_be/task006/*` | tests | TASK-006.8 | contract/flow verification |
 | `docs/plans/backend-api-migration/2026-10-13-task-006-identity-patient-spec.md` | spec | complete | TASK-006 scope |
 
@@ -432,7 +432,7 @@ Verify the exact PostgreSQL mappings and NestJS JWT configuration needed for com
 
 **Files:**
 
-- `docs/plans/backend-api-migration/2026-10-13-task-006-compatibility-notes.md` — **create**: evidence and decisions.
+- `docs/plans/backend-api-migration/2026-10-13-task-006-compatibility-notes.md` — **implemented**: evidence and decisions.
 - `revita-be/src/login/login.module.ts` and related config — **read only** unless a source correction is required.
 
 **Responsibilities:**
@@ -442,10 +442,10 @@ Verify the exact PostgreSQL mappings and NestJS JWT configuration needed for com
 
 **Acceptance Criteria:**
 
-- [ ] `auths`, `patients`, `patient_profiles` and required columns are listed with exact names.
-- [ ] Nest access/refresh token signing settings are recorded.
-- [ ] `JwtDecoder` acceptance/rejection behavior for legacy token shape is decided.
-- [ ] No dependent code starts while a high-impact schema/JWT mismatch remains unresolved.
+- [x] `auths`, `patients`, `patient_profiles` and required columns are listed with exact names.
+- [x] Nest access/refresh token signing settings are recorded.
+- [x] `JwtDecoder` acceptance/rejection behavior for legacy token shape is decided.
+- [x] No unresolved high-impact schema/JWT mismatch blocks the local implementation; staging reconciliation remains a rollout gate.
 
 ## TASK-006.2: Legacy identity/patient persistence mapping
 
@@ -472,7 +472,7 @@ Create the minimal JPA model and repositories for identity, patient, patient pro
 - `patient/infrastructure/PatientRepository.java` — **create**.
 - `patientprofile/infrastructure/PatientProfileRepository.java` — **create**.
 - `user/infrastructure/DoctorDirectoryRepository.java` — **create**.
-- `src/test/resources/sql/task006-schema.sql` — **create**.
+- `src/test/resources/schema-test.sql` — **implemented**.
 - `application-test.yaml` — **modify** only for test schema setup if required.
 
 **Responsibilities:**
@@ -484,17 +484,17 @@ Create the minimal JPA model and repositories for identity, patient, patient pro
 
 **Acceptance Criteria:**
 
-- [ ] Repository lookup by email or phone returns the correct Auth record.
-- [ ] `Patient.authId` and `PatientProfile.patientId` preserve nullable/unique semantics.
-- [ ] Profile list for patient A cannot accidentally include patient B.
-- [ ] H2 persistence fixture starts without production `ddl-auto=create/update`.
+- [x] Repository lookup by email or phone returns the correct Auth record.
+- [x] `Patient.authId` and `PatientProfile.patientId` preserve nullable/unique semantics.
+- [x] Profile list for patient A cannot accidentally include patient B.
+- [x] H2 persistence fixture starts without production `ddl-auto=create/update`.
 - [x] Entity tests pass with legacy UUID strings and role values.
 
 ## TASK-006.3: JWT/current-user/security route wiring
 
 **Description:**
 
-Complete the security adapter required by all feature controllers: password encoder, token signing/refresh parsing, current-user resolver, role authorities and public-route configuration for both aliases.
+Complete the security adapter required by all feature controllers: password encoder, token signing/refresh parsing, current-user resolver, role authorities and public-route configuration for `/api/v1`.
 
 **Input:**
 
@@ -528,11 +528,11 @@ Complete the security adapter required by all feature controllers: password enco
 
 **Acceptance Criteria:**
 
-- [ ] `issueAccessToken(patient)` → token contains `sub`, `role=PATIENT`, `patient.id`, `patient.patientCode`.
-- [ ] `parseSubject(malformed)` → `BusinessException(UNAUTHORIZED)`.
-- [ ] Anonymous protected request → HTTP 401 with `error.code=unauthorized`.
-- [ ] Authenticated wrong role → HTTP 403 with `error.code=forbidden`.
-- [ ] Both `/api/v1` and `/api` public/protected patterns behave identically.
+- [x] `issueAccessToken(patient)` → token contains `sub`, `role=PATIENT`, `patient.id`, `patient.patientCode`.
+- [x] `parseSubject(malformed)` → `BusinessException(UNAUTHORIZED)`.
+- [x] Anonymous protected request → HTTP 401 with `error.code=unauthorized`.
+- [x] Authenticated wrong role → HTTP 403 with `error.code=forbidden`.
+- [x] `/api/v1` public/protected patterns behave according to the authorization matrix; `/api` has no feature mapping.
 
 ## TASK-006.4: Auth login/refresh/me/logout
 
@@ -548,7 +548,7 @@ Implement the authentication vertical slice using the persistence and token cont
 
 **Output:**
 
-- `POST login`, `POST refresh`, `GET me`, `POST logout` under both route prefixes.
+- `POST login`, `POST refresh`, `GET me`, `POST logout` under `/api/v1`.
 
 **Files:**
 
@@ -568,14 +568,14 @@ Implement the authentication vertical slice using the persistence and token cont
 
 **Acceptance Criteria:**
 
-- [ ] Valid email login → 200 with `accessToken`, `refreshToken`, safe `user`.
-- [ ] Valid phone login → same response contract.
-- [ ] Wrong password → 401 and no password/hash detail.
-- [ ] Valid refresh token → new access/refresh pair.
-- [ ] Invalid/expired refresh token → 401.
-- [ ] `/auth/me` → current DB-backed user with patient projection.
-- [ ] Logout without bearer → 401; logout with bearer → `{success:true,...}`.
-- [ ] Canonical and legacy aliases call the same service and produce equivalent JSON fields.
+- [x] Valid email login → 200 with `data.accessToken`, `data.refreshToken`, safe `data.user`.
+- [x] Valid phone login → same response contract.
+- [x] Wrong password → 401 and no password/hash detail.
+- [x] Valid refresh token → new access/refresh pair.
+- [x] Invalid/expired refresh token → 401.
+- [x] `/auth/me` → current DB-backed user with patient projection.
+- [x] Logout without bearer → 401; logout with bearer → `data.{success:true,...}`.
+- [x] `/api/v1` calls the shared application service and produces the documented envelope.
 
 ## TASK-006.5: Registration session/OTP/complete transaction
 
@@ -591,7 +591,7 @@ Port the three-step patient registration flow with Redis-compatible TTL behavior
 
 **Output:**
 
-- Four registration endpoints under both route prefixes.
+- Four registration endpoints under `/api/v1`.
 - Redis store abstraction and safe test implementation.
 
 **Files:**
@@ -614,15 +614,15 @@ Port the three-step patient registration flow with Redis-compatible TTL behavior
 
 **Acceptance Criteria:**
 
-- [ ] `step1({phone})` → session + OTP with 300-second TTL.
-- [ ] `step1({})` → validation error.
-- [ ] Duplicate phone/email → 409 conflict.
-- [ ] Correct six-digit OTP → session becomes VERIFIED and OTP is removed.
-- [ ] Wrong/expired OTP → 400; missing session → 404.
-- [ ] Resend on verified/missing session → 400/404 respectively.
-- [ ] Complete unverified session → 400.
-- [ ] Complete verified session → one Auth(PATIENT) + Patient transaction and 201 response.
-- [ ] Duplicate citizen ID/identity race → 409 and no partial patient row.
+- [x] `step1({phone})` → session + OTP with 300-second TTL.
+- [x] `step1({})` → validation error.
+- [x] Duplicate phone/email → 409 conflict.
+- [x] Correct six-digit OTP → session becomes VERIFIED and OTP is removed.
+- [x] Wrong/expired OTP → 400; missing session → 404.
+- [x] Resend on verified/missing session → 400/404 respectively.
+- [x] Complete unverified session → 400.
+- [x] Complete verified session → one Auth(PATIENT) + Patient transaction and 201 response.
+- [x] Duplicate citizen ID/identity race → 409 and no partial patient row.
 
 ## TASK-006.6: User self-update, patient self-update and doctor directory
 
@@ -638,7 +638,7 @@ Implement user and patient self-service routes plus the public doctor list requi
 
 **Output:**
 
-- `PUT /users/me`, `PUT /patients/me`, `GET /users/doctors` with aliases.
+- `PUT /users/me`, `PUT /patients/me`, `GET /users/doctors` under `/api/v1`.
 
 **Files:**
 
@@ -659,12 +659,12 @@ Implement user and patient self-service routes plus the public doctor list requi
 
 **Acceptance Criteria:**
 
-- [ ] Authenticated user update changes only JWT subject row.
-- [ ] Body/path cannot substitute another user ID.
-- [ ] Patient role can update `/patients/me`; non-patient receives 403.
-- [ ] Public doctor list returns no password, token or private identity fields.
-- [ ] Duplicate email/phone/citizen ID returns 409.
-- [ ] Canonical and legacy aliases have equivalent behavior.
+- [x] Authenticated user update changes only JWT subject row.
+- [x] Body/path cannot substitute another user ID.
+- [x] Patient role can update `/patients/me`; non-patient receives 403.
+- [x] Public doctor list returns no password, token or private identity fields.
+- [x] Duplicate email/phone/citizen ID returns 409.
+- [x] `/api/v1` uses the documented envelope and no `/api` feature alias is registered.
 
 ## TASK-006.7: Patient profile CRUD and ownership policy
 
@@ -680,7 +680,7 @@ Implement the P0 profile endpoints and enforce patient ownership independently o
 
 **Output:**
 
-- List, by-patient, by-id, create and update routes with both aliases.
+- List, by-patient, by-id, create and update routes under `/api/v1`.
 - Reusable `PatientProfileAccessPolicy`.
 
 **Files:**
@@ -702,20 +702,20 @@ Implement the P0 profile endpoints and enforce patient ownership independently o
 
 **Acceptance Criteria:**
 
-- [ ] Patient A `GET /patient-profiles/patient/A` → only A profiles.
-- [ ] Patient A `GET /patient-profiles/patient/B` → 403.
-- [ ] Patient A `GET/PATCH /patient-profiles/profileOfB` → 403.
-- [ ] Patient A create with `patientId=B` → 403.
-- [ ] Patient create with own ID → 201/200 profile response.
-- [ ] Allowed staff role can use contract-authorized profile operation.
-- [ ] Missing profile/patient → 404 with stable error code.
-- [ ] Both route prefixes use identical policy and response mapping.
+- [x] Patient A `GET /patient-profiles/patient/A` → only A profiles.
+- [x] Patient A `GET /patient-profiles/patient/B` → 403.
+- [x] Patient A `GET/PATCH /patient-profiles/profileOfB` → 403.
+- [x] Patient A create with `patientId=B` → 403.
+- [x] Patient create with own ID → 200 profile response.
+- [x] Allowed staff role can use contract-authorized profile operation.
+- [x] Missing profile/patient → 404 with stable error code.
+- [x] `/api/v1` uses the documented ownership policy and response mapping.
 
 ## TASK-006.8: Contract, security, persistence and client-flow tests
 
 **Description:**
 
-Add the final cross-module verification suite covering endpoint aliases, response/error envelopes, persistence transactions, ownership isolation and representative web/desktop flows.
+Add the final cross-module verification suite covering canonical v1 endpoints, response/error envelopes, persistence transactions, ownership isolation and representative client flow evidence.
 
 **Input:**
 
@@ -731,13 +731,13 @@ Add the final cross-module verification suite covering endpoint aliases, respons
 - `src/test/java/com/tamdao/spring_revita_be/task006/Task006AuthContractTests.java` — **create**.
 - `src/test/java/com/tamdao/spring_revita_be/task006/Task006RegistrationContractTests.java` — **create**.
 - `src/test/java/com/tamdao/spring_revita_be/task006/Task006OwnershipTests.java` — **create**.
-- `src/test/java/com/tamdao/spring_revita_be/task006/Task006AliasTests.java` — **create**.
-- `src/test/java/com/tamdao/spring_revita_be/task006/Task006PersistenceTests.java` — **create**.
-- `docs/plans/backend-api-migration/2026-10-13-task-006-test-evidence.md` — **create**.
+- `src/test/java/com/tamdao/spring_revita_be/task006/Task006CanonicalRouteTests.java` — **implemented**.
+- `src/test/java/com/tamdao/spring_revita_be/task006/Task006PersistenceTests.java` — **implemented**.
+- `docs/plans/backend-api-migration/2026-10-13-task-006-test-evidence.md` — **implemented**.
 
 **Responsibilities:**
 
-- Exercise every P0 route in both prefixes.
+- Exercise every P0 route through `/api/v1`.
 - Verify 401/403/404/409 envelope code, requestId and no sensitive data.
 - Verify Auth + Patient rollback on registration failure.
 - Verify Patient A/B isolation.
@@ -747,7 +747,7 @@ Add the final cross-module verification suite covering endpoint aliases, respons
 
 - [x] `.mvnw.cmd -q test` passes.
 - [x] Every endpoint in spec Section 3 has at least one success and one failure test, or an explicit public/no-input failure limitation recorded in test evidence.
-- [x] Alias tests confirm same status/field semantics.
+- [x] Canonical route tests confirm status, envelope and field semantics.
 - [x] Ownership tests demonstrate no IDOR path/body substitution.
 - [x] Test evidence records any environment-dependent smoke test limitation.
 
@@ -772,7 +772,7 @@ Add the final cross-module verification suite covering endpoint aliases, respons
 | 13 | Patient create/update sends another `patientId` | Server derives/rejects ID; never trusts body | TASK-006.7 |
 | 14 | Profile/patient does not exist | HTTP 404 stable error | TASK-006.7 |
 | 15 | JSON emergency contact malformed | Validation error, no partial update | TASK-006.2, TASK-006.7 |
-| 16 | Canonical and legacy alias called with same input | Same service, authz, status and response field semantics | TASK-006.3–TASK-006.8 |
+| 16 | `/api` request reaches the Spring backend | No feature mapping is registered; clients must use `/api/v1` | TASK-006.3–TASK-006.8 |
 | 17 | Refresh/logout token accidentally logged or serialized | Sensitive values absent from logs/responses | TASK-006.4, TASK-006.8 |
 | 18 | H2 test schema differs from legacy PostgreSQL mapping | Test fixture fails before feature tests; mapping corrected, not hidden by auto-DDL | TASK-006.1, TASK-006.2 |
 
@@ -806,7 +806,7 @@ Add the final cross-module verification suite covering endpoint aliases, respons
 
 **Integration Tests:**
 
-- MockMvc auth contract — login/refresh/me/logout through both aliases.
+- MockMvc auth contract — login/refresh/me/logout through `/api/v1`.
 - MockMvc registration contract — full OTP flow and error envelope.
 - MockMvc ownership contract — patient A cannot access patient B.
 - JPA fixture contract — legacy table names, UUIDs and relation mapping.
@@ -814,17 +814,17 @@ Add the final cross-module verification suite covering endpoint aliases, respons
 
 **Manual / Smoke Tests:**
 
-- Web: login with email/phone → store tokens → call `/me` → refresh → logout.
-- Web: registration step1 → OTP verify → complete → login.
-- Web: patient profile list/create/update as patient A; attempt profile B and expect 403.
-- Desktop: login/refresh/me/logout with `/api/v1` and legacy alias as configured client base.
+- Backend runtime: PostgreSQL/Redis Docker smoke passed for health, doctor directory envelope and registration-provider failure cleanup; see test evidence.
+- Web: blocked; the client still defaults to `/api`, reads raw DTOs, and has no completed browser flow against `/api/v1`.
+- Desktop: blocked; the client still targets legacy `/api`, has no TASK-006 auth client, and its current lint baseline fails before API smoke.
+- The web/desktop blockers are rollout gates, not claims of completed end-to-end client compatibility.
 
 **Success Criteria:**
 
 - All automated tests pass with `.mvnw.cmd -q test`.
 - P0 endpoint contracts match Section 3 of the spec.
 - No sensitive token/password/OTP leakage in responses or logs.
-- Ownership and role tests pass for both route prefixes.
+- Ownership and role tests pass for `/api/v1`.
 - No production DDL mutation is introduced.
 
 ---
@@ -834,8 +834,8 @@ Add the final cross-module verification suite covering endpoint aliases, respons
 | Phase | Scope | Gate Criteria |
 |-------|-------|---------------|
 | 1 | Local/test profile | TASK-006.1 mapping decision, unit tests and MockMvc tests pass |
-| 2 | Staging against restored PostgreSQL/Redis | schema reconciliation, web/desktop smoke pass, no unexplained auth/profile mismatch |
-| 3 | Controlled route migration | frontend base URL can use `/api/v1`; legacy `/api` remains rollback alias |
+| 2 | Staging against restored PostgreSQL/Redis | schema reconciliation, backend runtime smoke pass, and client smoke blockers resolved |
+| 3 | Controlled route migration | web/desktop base URLs and envelope adapters use `/api/v1` |
 | 4 | Production cutover for P0 | error rate and auth/profile contract stable; NestJS remains rollback target for out-of-scope routes |
 
 **Rollback:**

@@ -1,7 +1,7 @@
 # TASK-006.1 — Compatibility Notes
 
 Ngày: 2026-10-13  
-Trạng thái: `Verified from source; runtime DB snapshot pending`
+Trạng thái: `Verified from source and local PostgreSQL/Redis runtime smoke; client smoke pending`
 
 ## PostgreSQL mapping confirmed from Prisma
 
@@ -20,7 +20,7 @@ Required relation assumptions:
 - `auths.role` preserves the legacy role values `DOCTOR`, `PATIENT`, `RECEPTIONIST`, `ADMIN`, `CASHIER`, `TECHNICIAN`.
 - `patient_profiles.emergency_contact` is Prisma `Json`, so Spring must use an explicit JSON mapping/converter rather than a string column assumption.
 
-Runtime database connection and row-level reconciliation are still pending. TASK-006 implementation must not enable destructive or auto-create DDL.
+Local PostgreSQL connectivity, schema validation and representative row-level queries have been verified. Staging row-level reconciliation is still pending. TASK-006 implementation must not enable destructive or auto-create DDL.
 
 ## JWT compatibility confirmed from Nest source
 
@@ -42,15 +42,15 @@ Spring decision:
 
 ## Success response envelope decision
 
-Decision date: 2026-10-13. For TASK-006, keep the compatibility-first response strategy:
+Decision date: 2026-10-13. The implemented TASK-006 contract is:
 
-- Successful responses remain raw, feature-specific DTOs or arrays, preserving legacy field names such as `accessToken`, `refreshToken`, and `user`.
-- Do not introduce a generic `ApiResponse<T>` envelope for this task. Wrapping successful payloads in `{ data, meta }` would require coordinated frontend and desktop changes.
+- Every supported feature route is under `/api/v1`; no feature alias is registered under `/api`.
+- Successful controllers return `ResponseEntity<ApiResponse<T>>`.
+- Legacy field names such as `accessToken`, `refreshToken` and `user` are preserved inside `data`.
+- Errors return `ApiResponse<Void>` with `success=false`, structured `error` and `meta.requestId`; HTTP status remains authoritative.
 - Do not introduce `EntityResponse`; JPA entities stay inside the persistence/domain boundary and are mapped to feature-specific API DTOs.
-- Error responses continue to use the shared `ApiErrorResponse` contract through `BusinessException`, `ErrorCode`, and `GlobalExceptionHandler`.
-- `/api/v1` and `/api` keep equivalent success and error semantics. URL versioning does not imply a different response envelope.
 
-`ResponseEntity<T>` remains an HTTP transport helper for status and headers; it is separate from the JSON payload contract. If a controller needs explicit status or headers, it may use `ResponseEntity<AuthResponse>` without adding a generic JSON envelope.
+`ResponseEntity` controls HTTP status and headers while `ApiResponse<T>` standardizes the JSON body. This keeps transport semantics and payload semantics explicit without exposing persistence entities.
 
 ## Registration compatibility confirmed
 
@@ -62,11 +62,22 @@ Decision date: 2026-10-13. For TASK-006, keep the compatibility-first response s
 
 ## Bounded profile list compatibility
 
-- Patient-profile list endpoints keep the legacy raw-array response shape and route aliases.
+- Patient-profile list endpoints return the bounded array inside `ApiResponse.data` and are exposed only under `/api/v1`.
 - The JPA query is bounded to the newest 1,000 records to avoid loading an unbounded staff result set into memory.
 - A future version can add explicit page/size metadata without changing the current P0 response contract.
 
-## Open runtime gate
+## Runtime evidence
+
+Disposable local runtime verification on 2026-10-13:
+
+- PostgreSQL `16.15` was started on `localhost:55432` and the test schema was loaded with `ddl-auto=validate`.
+- Redis `7.4.11` was started on `localhost:56379`; `SET`, `TTL` and `GET` for a probe key succeeded.
+- Spring Boot started on `localhost:18080`; `/actuator/health` returned `{"status":"UP"}`.
+- `/api/v1/users/doctors` returned the v1 envelope both without a specialty and with `specialty=dermat`.
+- Registration step 1 returned the expected `503 service_unavailable` while the OTP provider was intentionally unconfigured; no registration session key remained in Redis.
+- PostgreSQL exposed an untyped nullable parameter in the specialty query. The repository now selects an unfiltered query for blank input and a parameterized filtered query otherwise; the regression test covers the no-filter path.
+
+## Open staging gate
 
 Before staging cutover, run a read-only database inspection and compare:
 

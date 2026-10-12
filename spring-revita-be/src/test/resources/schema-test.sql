@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS doctors (
     doctor_code VARCHAR(64) NOT NULL,
     auth_id VARCHAR(64) NOT NULL,
     years_experience INTEGER NOT NULL,
-    rating DOUBLE NOT NULL,
+    rating DOUBLE PRECISION NOT NULL,
     work_history VARCHAR(4096),
     description VARCHAR(4096),
     specialty_id VARCHAR(64),

@@ -27,6 +27,11 @@ class Task006UserPatientContractTests extends Task006IntegrationTestSupport {
                 """, "doctor-1", "DR-001", doctor.getId(), 10, 4.8,
                 "Hospital history", "Skin specialist", "specialty-1", true);
 
+        mockMvc.perform(get("/api/v1/users/doctors"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data[0].doctorCode").value("DR-001"));
+
         mockMvc.perform(get("/api/v1/users/doctors").param("specialty", "dermat"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
